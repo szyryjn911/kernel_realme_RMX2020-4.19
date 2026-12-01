@@ -655,6 +655,7 @@ struct ion_handle *__ion_alloc(struct ion_client *client, size_t len,
 	unsigned long long start, end;
 	unsigned int heap_mask = ~0;
 	unsigned int alloc_err_heap = 0;
+	bool rmx_fallback = false;
 
 	pr_debug("%s: len %zu align %zu heap_id_mask %u flags %x\n", __func__,
 		 len, align, heap_id_mask, flags);
@@ -689,6 +690,7 @@ struct ion_handle *__ion_alloc(struct ion_client *client, size_t len,
 	 * request of the caller allocate from it.  Repeat until allocate has
 	 * succeeded or all heaps have been tried
 	 */
+retry_heaps:
 	down_read(&dev->lock);
 	plist_for_each_entry(heap, &dev->heaps, node) {
 		/* if the caller didn't specify this heap id */
@@ -701,6 +703,26 @@ struct ion_handle *__ion_alloc(struct ion_client *client, size_t len,
 			alloc_err_heap |= (1 << heap->id);
 	}
 	up_read(&dev->lock);
+
+	/*
+	 * RMX2020 bring-up: the stock userspace (gralloc) was written for the
+	 * 4.14 MTK ION and may ask for a heap this ION does not register (for
+	 * example the MAP_MVA/PA2MVA heaps). Report it, and retry once on the
+	 * multimedia heap instead of failing the buffer allocation.
+	 */
+	if (!buffer && !rmx_fallback) {
+		unsigned int rmx_reg_mask = 0;
+
+		down_read(&dev->lock);
+		plist_for_each_entry(heap, &dev->heaps, node)
+			rmx_reg_mask |= (1 << heap->id);
+		up_read(&dev->lock);
+		pr_err_ratelimited("[ION][rmx] no heap for mask 0x%x flags 0x%x len %zu (registered heaps 0x%x), retrying on the multimedia heap\n",
+				   heap_id_mask, flags, len, rmx_reg_mask);
+		rmx_fallback = true;
+		heap_id_mask = ION_HEAP_MULTIMEDIA_MASK;
+		goto retry_heaps;
+	}
 
 	if (!buffer) {
 		IONMSG("%s buffer is null.\n", __func__);
