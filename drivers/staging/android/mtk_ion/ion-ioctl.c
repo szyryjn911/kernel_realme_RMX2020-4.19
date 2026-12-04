@@ -10,6 +10,8 @@
 #include <linux/fs.h>
 #include <linux/uaccess.h>
 #include <linux/sched/clock.h>
+#include <linux/sched.h>
+#include <linux/ratelimit.h>
 
 #include "ion.h"
 #include "ion_priv.h"
@@ -54,7 +56,8 @@ static unsigned int ion_ioctl_dir(unsigned int cmd)
 	}
 }
 
-long ion_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
+static long rmx_ion_ioctl(struct file *filp, unsigned int cmd,
+			 unsigned long arg)
 {
 	struct ion_client *client = filp->private_data;
 	struct ion_device *dev = client->dev;
@@ -203,6 +206,10 @@ long ion_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 		}
 		ret = dev->custom_ioctl(client, data.custom.cmd,
 						data.custom.arg);
+		if (ret)
+			pr_err_ratelimited("[ION][rmx] custom ioctl cmd=%u ret=%d comm=%s pid=%d\n",
+					   data.custom.cmd, ret,
+					   current->comm, current->pid);
 		break;
 	}
 	case ION_IOC_HEAP_QUERY:
@@ -228,5 +235,28 @@ long ion_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 	}
 	if (cleanup_handle)
 		ion_handle_put(cleanup_handle);
+	return ret;
+}
+
+/*
+ * RMX2020 bring-up diagnostics: IONMSG used to be pr_debug, so ioctl
+ * failures were invisible. Log every failing ioctl (including -ENOTTY from
+ * an unknown cmd) and the first few successful allocations.
+ */
+long ion_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
+{
+	static DEFINE_RATELIMIT_STATE(rmx_rs, 5 * HZ, 200);
+	static atomic_t rmx_ok = ATOMIC_INIT(0);
+	long ret = rmx_ion_ioctl(filp, cmd, arg);
+
+	if (ret < 0) {
+		if (__ratelimit(&rmx_rs))
+			pr_err("[ION][rmx] ioctl nr=%u cmd=0x%x ret=%ld comm=%s pid=%d\n",
+			       _IOC_NR(cmd), cmd, ret, current->comm,
+			       current->pid);
+	} else if (_IOC_NR(cmd) <= 3 && atomic_inc_return(&rmx_ok) <= 24) {
+		pr_info("[ION][rmx] ioctl ok nr=%u cmd=0x%x comm=%s pid=%d\n",
+			_IOC_NR(cmd), cmd, current->comm, current->pid);
+	}
 	return ret;
 }

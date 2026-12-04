@@ -5,6 +5,8 @@
  * Copyright (c) 2019 MediaTek Inc.
  */
 
+#include <linux/ratelimit.h>
+#include <linux/sched.h>
 #include <linux/compat.h>
 #include <linux/fs.h>
 #include <linux/uaccess.h>
@@ -848,7 +850,8 @@ compat_put_ion_custom_data(struct
 	return err;
 }
 
-long compat_ion_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
+static long rmx_compat_ion_ioctl(struct file *filp, unsigned int cmd,
+				unsigned long arg)
 {
 	long ret;
 
@@ -953,4 +956,16 @@ long compat_ion_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 		return -ENOIOCTLCMD;
 	}
 	}
+}
+
+/* RMX2020 bring-up: log 32-bit ION ioctl failures (see ion-ioctl.c) */
+long compat_ion_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
+{
+	static DEFINE_RATELIMIT_STATE(rmx_rs, 5 * HZ, 200);
+	long ret = rmx_compat_ion_ioctl(filp, cmd, arg);
+
+	if (ret < 0 && __ratelimit(&rmx_rs))
+		pr_err("[ION][rmx] compat ioctl nr=%u cmd=0x%x ret=%ld comm=%s pid=%d\n",
+		       _IOC_NR(cmd), cmd, ret, current->comm, current->pid);
+	return ret;
 }
