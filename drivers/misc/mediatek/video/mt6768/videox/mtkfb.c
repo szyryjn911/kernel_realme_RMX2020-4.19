@@ -2643,6 +2643,28 @@ static int mtkfb_probe(struct platform_device *pdev)
 	if (disp_helper_get_stage() != DISP_HELPER_STAGE_NORMAL)
 		primary_display_diagnose();
 
+#ifdef MTK_FB_ION_SUPPORT
+	/*
+	 * Register the ION FB heap (id 11, mask 0x800). The 4.14 tree did this
+	 * here; stock gralloc asks for it for HW_FB buffers (usage 0x1a00), and
+	 * without it the allocation fails, SurfaceFlinger aborts and the screen
+	 * stays black at boot animation.
+	 */
+	{
+		phys_addr_t rmx_fb_base = mtkfb_get_fb_base();
+		size_t rmx_fb_size = mtkfb_get_fb_size();
+
+		if (rmx_fb_base && rmx_fb_size) {
+			ion_drv_create_FB_heap(rmx_fb_base, rmx_fb_size);
+			pr_info("%s: ION FB heap base=%pa size=0x%zx\n",
+				__func__, &rmx_fb_base, rmx_fb_size);
+		} else {
+			pr_err("%s: ION FB heap NOT created, fb_base=%pa fb_size=0x%zx\n",
+			       __func__, &rmx_fb_base, rmx_fb_size);
+		}
+	}
+#endif
+
 	fbdev->state = MTKFB_ACTIVE;
 
 	if (!strcmp(mtkfb_find_lcm_driver(),
