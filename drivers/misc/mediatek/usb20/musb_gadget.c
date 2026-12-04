@@ -2292,6 +2292,15 @@ static int musb_gadget_pullup(struct usb_gadget *gadget, int is_on)
 		musb_pullup(musb, is_on, usb_in);
 	}
 
+	if (musb->power)
+		pr_info("[MUSB][rmx] pullup done: POWER=0x%02x INTRUSBE=0x%02x INTRTXE=0x%04x DEVCTL=0x%02x power=%d is_host=%d active=%d speed=%d\n",
+			musb_readb(musb->mregs, MUSB_POWER),
+			musb_readb(musb->mregs, MUSB_INTRUSBE),
+			musb_readw(musb->mregs, MUSB_INTRTXE),
+			musb_readb(musb->mregs, MUSB_DEVCTL),
+			musb->power, musb->is_host, musb->is_active,
+			musb->g.speed);
+
 	if (!musb->is_ready && is_on) {
 		musb->is_ready = true;
 		//set_usb_rdy();

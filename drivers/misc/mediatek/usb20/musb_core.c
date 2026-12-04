@@ -1959,6 +1959,18 @@ irqreturn_t musb_interrupt(struct musb *musb)
 	u32 reg;
 
 	devctl = musb_readb(musb->mregs, MUSB_DEVCTL);
+	{
+		/* RMX2020 bring-up: first IRQs, to see if a bus reset ever arrives */
+		static atomic_t rmx_irq_cnt = ATOMIC_INIT(0);
+
+		if (atomic_inc_return(&rmx_irq_cnt) <= 80)
+			pr_info("[MUSB][rmx] IRQ usb=0x%02x tx=0x%04x rx=0x%04x devctl=0x%02x power=0x%02x intrusbe=0x%02x softconn=%d active=%d speed=%d ep0=%d otg=%d\n",
+				musb->int_usb, musb->int_tx, musb->int_rx, devctl,
+				musb_readb(musb->mregs, MUSB_POWER),
+				musb_readb(musb->mregs, MUSB_INTRUSBE),
+				musb->softconnect, musb->is_active, musb->g.speed,
+				musb->ep0_state, musb->xceiv->otg->state);
+	}
 #ifdef CONFIG_MTK_MUSB_QMU_SUPPORT
 	DBG(1, "usb(%x) tx(%x) rx(%x) queue(%x)\n",
 		musb->int_usb, musb->int_tx, musb->int_rx, musb->int_queue);
