@@ -56,6 +56,8 @@ static unsigned int ion_ioctl_dir(unsigned int cmd)
 	}
 }
 
+static atomic_t rmx_trace = ATOMIC_INIT(0);
+
 static long rmx_ion_ioctl(struct file *filp, unsigned int cmd,
 			 unsigned long arg)
 {
@@ -112,6 +114,13 @@ static long rmx_ion_ioctl(struct file *filp, unsigned int cmd,
 		data.allocation.handle = handle->id;
 		cleanup_handle = handle;
 		pass_to_user(handle);
+		if (atomic_inc_return(&rmx_trace) <= 120)
+			pr_info("[ION][rmx] ALLOC len=%zu mask=0x%x flags=0x%x -> handle=%d heap=%s(%d) comm=%s pid=%d\n",
+				(size_t)data.allocation.len, heap_mask,
+				data.allocation.flags, handle->id,
+				handle->buffer->heap->name,
+				handle->buffer->heap->id,
+				current->comm, current->pid);
 		break;
 	}
 	case ION_IOC_FREE:
@@ -171,6 +180,10 @@ static long rmx_ion_ioctl(struct file *filp, unsigned int cmd,
 			IONMSG("ION_IOC_SHARE fd = %d.\n", data.fd.fd);
 			ret = data.fd.fd;
 		}
+		if (atomic_inc_return(&rmx_trace) <= 120)
+			pr_info("[ION][rmx] SHARE/MAP nr=%u handle=%d -> fd=%d comm=%s pid=%d\n",
+				_IOC_NR(cmd), data.handle.handle, data.fd.fd,
+				current->comm, current->pid);
 		break;
 	}
 	case ION_IOC_IMPORT:
@@ -185,6 +198,10 @@ static long rmx_ion_ioctl(struct file *filp, unsigned int cmd,
 			return ret;
 		} else {
 			data.handle.handle = handle->id;
+			if (atomic_inc_return(&rmx_trace) <= 120)
+				pr_info("[ION][rmx] IMPORT fd=%d -> handle=%d comm=%s pid=%d\n",
+					data.fd.fd, handle->id, current->comm,
+					current->pid);
 			handle = pass_to_user(handle);
 			if (IS_ERR(handle)) {
 				ret = PTR_ERR(handle);
@@ -210,6 +227,9 @@ static long rmx_ion_ioctl(struct file *filp, unsigned int cmd,
 			pr_err_ratelimited("[ION][rmx] custom ioctl cmd=%u ret=%d comm=%s pid=%d\n",
 					   data.custom.cmd, ret,
 					   current->comm, current->pid);
+		else if (atomic_inc_return(&rmx_trace) <= 120)
+			pr_info("[ION][rmx] CUSTOM ok cmd=%u comm=%s pid=%d\n",
+				data.custom.cmd, current->comm, current->pid);
 		break;
 	}
 	case ION_IOC_HEAP_QUERY:
@@ -246,7 +266,6 @@ static long rmx_ion_ioctl(struct file *filp, unsigned int cmd,
 long ion_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 {
 	static DEFINE_RATELIMIT_STATE(rmx_rs, 5 * HZ, 200);
-	static atomic_t rmx_ok = ATOMIC_INIT(0);
 	long ret = rmx_ion_ioctl(filp, cmd, arg);
 
 	if (ret < 0) {
@@ -254,9 +273,6 @@ long ion_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 			pr_err("[ION][rmx] ioctl nr=%u cmd=0x%x ret=%ld comm=%s pid=%d\n",
 			       _IOC_NR(cmd), cmd, ret, current->comm,
 			       current->pid);
-	} else if (_IOC_NR(cmd) <= 3 && atomic_inc_return(&rmx_ok) <= 24) {
-		pr_info("[ION][rmx] ioctl ok nr=%u cmd=0x%x comm=%s pid=%d\n",
-			_IOC_NR(cmd), cmd, current->comm, current->pid);
 	}
 	return ret;
 }

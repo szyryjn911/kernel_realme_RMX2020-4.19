@@ -1780,6 +1780,15 @@ static int ion_mmap(struct dma_buf *dmabuf, struct vm_area_struct *vma)
 	if (ret)
 		IONMSG("%s: failure mapping buffer to userspace\n",
 		       __func__);
+	{
+		static atomic_t rmx_mmap_cnt = ATOMIC_INIT(0);
+
+		if (atomic_inc_return(&rmx_mmap_cnt) <= 60)
+			pr_info("[ION][rmx] mmap size=%zu vma=%lu heap=%s ret=%d comm=%s pid=%d\n",
+				buffer->size, vma->vm_end - vma->vm_start,
+				buffer->heap->name, ret, current->comm,
+				current->pid);
+	}
 	mmprofile_log_ex(ion_mmp_events[PROFILE_MAP_USER],
 			 MMPROFILE_FLAG_END, buffer->size, vma->vm_start);
 
@@ -1789,6 +1798,12 @@ static int ion_mmap(struct dma_buf *dmabuf, struct vm_area_struct *vma)
 static void ion_dma_buf_release(struct dma_buf *dmabuf)
 {
 	struct ion_buffer *buffer = dmabuf->priv;
+	static atomic_t rmx_rel_cnt = ATOMIC_INIT(0);
+
+	if (atomic_inc_return(&rmx_rel_cnt) <= 60)
+		pr_info("[ION][rmx] dma_buf release size=%zu heap=%s comm=%s pid=%d\n",
+			buffer->size, buffer->heap->name, current->comm,
+			current->pid);
 
 	ion_buffer_put(buffer);
 	mutex_lock(&dmabuf_list.lock);
