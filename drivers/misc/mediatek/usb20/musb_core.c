@@ -2563,10 +2563,18 @@ static int musb_init_controller
 
 #ifdef CONFIG_MTK_MUSB_DUAL_ROLE
 	/*
-	 * Dual-role-switch will turn off USB after initialize done.
-	 * Therefore, no need to power off MUSB when Dual-role-switch is
-	 * enabled.
+	 * Upstream relies on the role switch / extcon device to turn USB off
+	 * after initialization. On boards without one (micro-USB, no Type-C)
+	 * nothing does, musb->power stays 1 and do_connection_work() then
+	 * says "do nothing", so musb_start() never runs: INTRUSBE stays 0, the
+	 * bus reset IRQ is never enabled and the host cannot enumerate us.
+	 * Power off here like the non dual-role path (and the 4.14 tree) so the
+	 * first connect starts the controller properly. A role switch/extcon
+	 * that detects a cable will start it again through its work items.
 	 */
+	musb_platform_disable(musb);
+	musb_platform_unprepare_clk(musb);
+
 	status = mt_usb_otg_switch_init(glue);
 	if (status < 0) {
 		DBG(0, "failed to initialize switch\n");
