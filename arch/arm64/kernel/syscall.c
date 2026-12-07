@@ -5,10 +5,6 @@
 #include <linux/errno.h>
 #include <linux/nospec.h>
 #include <linux/ptrace.h>
-#include <linux/sched.h>
-#include <linux/string.h>
-#include <linux/uaccess.h>
-#include <linux/atomic.h>
 #include <linux/syscalls.h>
 
 #include <asm/daifflags.h>
@@ -40,50 +36,6 @@ static long __invoke_syscall(struct pt_regs *regs, syscall_fn_t syscall_fn)
 	return syscall_fn(regs);
 }
 
-/*
- * RMX2020 bring-up: the gralloc allocator hands SurfaceFlinger a handle with
- * fd -1 although every ION ioctl succeeds. Log every failing syscall of the
- * allocator process, plus openat/memfd_create/dup results, to find the step
- * that produces the bad fd. Debug only.
- */
-static void rmx_trace_syscall(struct pt_regs *regs, unsigned int scno, long ret)
-{
-	static atomic_t rmx_cnt = ATOMIC_INIT(0);
-	const char *lc = current->group_leader->comm;
-	bool fail = (unsigned long)ret >= (unsigned long)-4095L;
-	char path[96];
-	int n;
-
-	if (lc[0] != 'a' || strncmp(lc, "allocator@4.0", 13) || is_compat_task())
-		return;
-
-	if (!fail && scno != __NR_openat && scno != __NR_memfd_create &&
-	    scno != __NR_dup && scno != __NR_dup3)
-		return;
-
-	if (atomic_inc_return(&rmx_cnt) > 1500)
-		return;
-
-	if (scno == __NR_openat || scno == __NR_faccessat ||
-	    scno == __NR_memfd_create) {
-		unsigned long p = (scno == __NR_memfd_create) ?
-				  regs->orig_x0 : regs->regs[1];
-
-		n = strncpy_from_user(path, (const char __user *)p,
-				      sizeof(path) - 1);
-		if (n < 0)
-			n = 0;
-		path[n] = '\0';
-		pr_info("[SYS][rmx] %s[%d] nr=%u ret=%ld a0=0x%lx '%s'\n",
-			current->comm, current->pid, scno, ret,
-			regs->orig_x0, path);
-	} else {
-		pr_info("[SYS][rmx] %s[%d] nr=%u ret=%ld a0=0x%lx a1=0x%lx a2=0x%lx\n",
-			current->comm, current->pid, scno, ret,
-			regs->orig_x0, regs->regs[1], regs->regs[2]);
-	}
-}
-
 static void invoke_syscall(struct pt_regs *regs, unsigned int scno,
 			   unsigned int sc_nr,
 			   const syscall_fn_t syscall_table[])
@@ -102,7 +54,6 @@ static void invoke_syscall(struct pt_regs *regs, unsigned int scno,
 		ret = lower_32_bits(ret);
 
 	regs->regs[0] = ret;
-	rmx_trace_syscall(regs, scno, ret);
 }
 
 static inline bool has_syscall_work(unsigned long flags)
